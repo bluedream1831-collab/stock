@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>維持率試算工具 (WUCJ)</title>
+    
+    <!-- PWA 設定 (讓網頁能像 App 一樣全螢幕開啟) -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#0f172a">
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/2422/2422265.png">
+    <link rel="icon" type="image/png" href="https://cdn-icons-png.flaticon.com/512/2422/2422265.png">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/js/all.min.js"></script>
+    <style>
+        body { font-family: "Microsoft JhengHei", "Heiti TC", sans-serif; background-color: #f1f5f9; -webkit-tap-highlight-color: transparent; }
+        
+        /* 滑桿美化 */
+        input[type=range] { -webkit-appearance: none; width: 100%; height: 8px; background: #cbd5e1; border-radius: 5px; outline: none; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 24px; height: 24px; border-radius: 50%; background: #4f46e5; cursor: pointer; border: 2px solid white; box-shadow: 0 2px 4px rgba(0,0,0,0.2); transition: transform 0.1s; }
+        input[type=range]::-webkit-slider-thumb:active { transform: scale(1.1); }
+        
+        /* 隱藏數字輸入框箭頭 */
+        input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+        
+        /* iOS Safe Area */
+        .safe-top { padding-top: env(safe-area-inset-top); }
+        .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+        
+        /* Modal 動畫 */
+        .modal { transition: opacity 0.25s ease; }
+        body.modal-active { overflow: hidden; }
+
+        /* 未存檔按鈕呼吸燈動畫 */
+        @keyframes pulse-orange {
+            0% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.4); }
+            70% { box-shadow: 0 0 0 6px rgba(249, 115, 22, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(249, 115, 22, 0); }
+        }
+        .btn-unsaved { background-color: #f97316 !important; color: white !important; animation: pulse-orange 2s infinite; }
+
+        /* Toast 通知 */
+        #toast {
+            visibility: hidden; min-width: 250px; background-color: #333; color: #fff; text-align: center; border-radius: 8px; padding: 12px; position: fixed; z-index: 100; left: 50%; bottom: 30px; transform: translateX(-50%); font-size: 14px; opacity: 0; transition: opacity 0.3s, bottom 0.3s;
+        }
+        #toast.show { visibility: visible; opacity: 1; bottom: 50px; }
+    </style>
+</head>
+<body class="text-slate-800 flex flex-col min-h-screen">
+
+<!-- 頂部導航列 -->
+<nav class="bg-slate-900 text-white p-4 shadow-md sticky top-0 z-40 safe-top">
+    <div class="max-w-5xl mx-auto flex justify-between items-center">
+        <div>
+            <h1 class="text-xl font-bold flex items-center gap-2">
+                <i class="fas fa-chart-pie text-indigo-400"></i> 維持率試算
+                <!-- [更新] 部落格導流小標籤 -->
+                <a href="https://vocus.cc/salon/WUCJ" target="_blank" rel="noopener noreferrer" class="ml-2 text-[10px] bg-slate-700 hover:bg-indigo-600 px-2 py-1 rounded-full text-white transition flex items-center gap-1 border border-slate-600">
+                    <i class="fas fa-pen-nib text-xs"></i> <span>WUCJ</span>
+                </a>
+            </h1>
+        </div>
+        <div class="flex gap-3">
+            <button onclick="toggleModal('dataModal')" class="text-slate-300 hover:text-white transition text-xs flex flex-col items-center">
+                <i class="fas fa-file-export text-lg"></i>
+                <span class="scale-75">備份</span>
+            </button>
+            <button onclick="toggleModal('helpModal')" class="text-slate-300 hover:text-white transition text-xs flex flex-col items-center ml-2">
+                <i class="fas fa-info-circle text-lg"></i>
+                <span class="scale-75">說明</span>
+            </button>
+        </div>
+    </div>
+</nav>
+
+<!-- 主內容區 -->
+<main class="flex-grow p-4 md:p-6 max-w-5xl mx-auto w-full space-y-6">
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        
+        <!-- 左側：輸入與控制 -->
+        <div class="space-y-6">
+            
+            <!-- 1. 核心數據卡片 -->
+            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 relative">
+                
+                <div class="flex justify-between items-center border-b pb-3 mb-4">
+                    <div>
+                        <h2 class="text-sm font-bold text-slate-500 uppercase tracking-wider">基礎數據</h2>
+                        <p id="lastSavedTime" class="text-[10px] text-slate-400 mt-1 h-4">尚未存檔</p>
+                    </div>
+                    
+                    <div class="flex gap-2">
+                        <button onclick="quickLoad()" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 transition flex items-center gap-1">
+                            <i class="fas fa-undo"></i> 還原
+                        </button>
+                        <button id="btnSave" onclick="quickSave()" class="px-4 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-bold hover:bg-slate-700 transition flex items-center gap-1 shadow-sm">
+                            <i class="fas fa-save"></i> 儲存
+                        </button>
+                    </div>
+                </div>
+                
+                <div class="space-y-5">
+                    <div class="relative">
+                        <label class="block text-sm font-bold text-slate-700 mb-1">擔保品總市值 (資產)</label>
+                        <div class="flex items-center">
+                            <i class="fas fa-sack-dollar absolute left-3 text-slate-400"></i>
+                            <input type="number" id="inputAsset" class="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none font-bold text-xl text-slate-800 transition" placeholder="例如：1000000" oninput="calculate()">
+                        </div>
+                    </div>
+
+                    <div class="relative">
+                        <label class="block text-sm font-bold text-slate-700 mb-1">借款總餘額 (負債)</label>
+                        <div class="flex items-center">
+                            <i class="fas fa-hand-holding-dollar absolute left-3 text-slate-400"></i>
+                            <input type="number" id="inputLoan" class="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-red-500 outline-none font-bold text-xl text-red-600 transition" placeholder="例如：600000" oninput="calculate()">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 除息設定 -->
+                <div class="mt-6 pt-4 border-t border-dashed border-slate-200">
+                    <div class="flex items-center justify-between mb-2">
+                        <label class="text-sm font-bold text-slate-700 flex items-center gap-2">
+                            <i class="fas fa-coins text-yellow-500"></i> 除息壓力測試
+                        </label>
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input type="checkbox" id="dividendToggle" class="sr-only peer" onchange="calculate()">
+                            <div class="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                        </label>
+                    </div>
+                    <div id="dividendInputBox" class="transition-all duration-300 overflow-hidden h-0 opacity-50">
+                        <input type="number" id="inputDividend" class="w-full px-3 py-2 bg-yellow-50 border border-yellow-200 rounded-lg text-sm" placeholder="輸入預計配息總額 (元)" oninput="calculate()">
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. 極限模擬器 -->
+            <div class="bg-slate-800 text-white p-5 rounded-2xl shadow-lg">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-sm font-bold uppercase tracking-wider text-indigo-300">市場波動模擬</h2>
+                    <span id="simPercentText" class="text-xl font-bold text-white">0%</span>
+                </div>
+
+                <div class="relative mb-6 px-1">
+                    <input type="range" id="simRange" min="-50" max="50" value="0" step="1" oninput="updateSim()">
+                    <div class="flex justify-between text-[10px] text-slate-400 mt-2 px-1">
+                        <span>-50%</span>
+                        <span>0%</span>
+                        <span>+50%</span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-4 gap-2 text-xs font-bold">
+                    <!-- 下跌 (紅) -->
+                    <button onclick="setSim(-10)" class="bg-red-500/20 hover:bg-red-500 hover:text-white text-red-300 py-2 rounded border border-red-500/30 transition">跌停 -10%</button>
+                    <button onclick="setSim(-20)" class="bg-red-500/20 hover:bg-red-500 hover:text-white text-red-300 py-2 rounded border border-red-500/30 transition">-20%</button>
+                    <button onclick="setSim(-30)" class="bg-red-500/20 hover:bg-red-500 hover:text-white text-red-300 py-2 rounded border border-red-500/30 transition">-30%</button>
+                    <button onclick="setSim(0)" class="bg-slate-600 hover:bg-slate-500 text-white py-2 rounded transition row-span-2 flex items-center justify-center">重置</button>
+                    
+                    <!-- 上漲 (綠) -->
+                    <button onclick="setSim(10)" class="bg-emerald-500/20 hover:bg-emerald-500 hover:text-white text-emerald-300 py-2 rounded border border-emerald-500/30 transition">+10%</button>
+                    <button onclick="setSim(20)" class="bg-emerald-500/20 hover:bg-emerald-500 hover:text-white text-emerald-300 py-2 rounded border border-emerald-500/30 transition">+20%</button>
+                    <button onclick="setSim(30)" class="bg-emerald-500/20 hover:bg-emerald-500 hover:text-white text-emerald-300 py-2 rounded border border-emerald-500/30 transition">+30%</button>
+                </div>
+                
+                <div class="mt-4 text-right border-t border-slate-700 pt-3 flex justify-between items-end">
+                    <span class="text-xs text-slate-400">模擬後總市值</span>
+                    <span id="simAssetDisplay" class="text-lg font-bold text-indigo-200">0</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 右側：儀表板 -->
+        <div class="space-y-6">
+            
+            <div id="resultCard" class="bg-white p-8 rounded-2xl shadow-lg border-t-8 border-gray-300 text-center transition-all duration-500 relative overflow-hidden">
+                <div class="absolute top-2 right-3 text-slate-300 text-6xl opacity-10">
+                    <i class="fas fa-chart-line"></i>
+                </div>
+                
+                <p class="text-slate-500 font-bold uppercase tracking-widest text-xs">目前維持率</p>
+                <div class="flex justify-center items-baseline mt-2 scale-100 transition-transform" id="ratioContainer">
+                    <span id="displayRatio" class="text-7xl font-black text-slate-800 tracking-tighter">0.00</span>
+                    <span class="text-2xl font-bold text-slate-400 ml-1">%</span>
+                </div>
+                
+                <div id="statusBadge" class="inline-flex items-center gap-2 mt-4 px-4 py-1.5 rounded-full text-sm font-bold bg-slate-100 text-slate-500 transition-colors">
+                    <span>等待輸入</span>
+                </div>
+            </div>
+
+            <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+                
+                <div>
+                    <div class="flex justify-between items-end mb-1">
+                        <span class="text-xs font-bold text-slate-500">安全緩衝 (距離 130%)</span>
+                        <span id="bufferPercent" class="text-lg font-bold text-green-600">0%</span>
+                    </div>
+                    <div class="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+                        <div id="bufferBar" class="bg-green-500 h-full rounded-full transition-all duration-700" style="width: 0%"></div>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-1">資產可承受下跌 <span id="bufferAmount" class="font-bold text-slate-600">0</span> 元</p>
+                </div>
+
+                <div id="shortfallBox" class="hidden bg-red-50 border border-red-100 rounded-xl p-4 flex items-center justify-between">
+                    <div>
+                        <p class="text-xs text-red-500 font-bold uppercase">建議補繳金額</p>
+                        <p class="text-[10px] text-red-400">回復至 166% 安全水位</p>
+                    </div>
+                    <span id="shortfallAmount" class="text-xl font-bold text-red-600">0</span>
+                </div>
+
+                <div class="pt-3 border-t border-slate-100 flex justify-between items-center text-xs text-slate-500">
+                    <span>追繳觸發資產總額：</span>
+                    <span id="triggerPrice" class="font-bold">0</span>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+
+<div id="toast">設定已儲存</div>
+
+<!-- Footer: 強調作者與連結 -->
+<footer class="mt-8 bg-slate-900 text-slate-400 py-8 text-center text-xs pb-10 safe-bottom">
+    <div class="max-w-4xl mx-auto px-4 space-y-3">
+        
+        <!-- [更新] 主要導流按鈕 -->
+        <a href="https://vocus.cc/salon/WUCJ" target="_blank" rel="noopener noreferrer" 
+           class="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white px-5 py-3 rounded-full font-bold transition-all shadow-lg hover:shadow-indigo-500/30 transform hover:-translate-y-1">
+            <i class="fas fa-pen-nib"></i>
+            <span>閱讀作者更多投資文章 (Vocus)</span>
+        </a>
+
+        <div class="pt-4 opacity-75">
+            <p>Designed by WUCJ | 僅供個人試算參考</p>
+            <p class="text-[10px] mt-1">數據僅存於您的瀏覽器 (Local Storage)，不傳送至伺服器。</p>
+        </div>
+    </div>
+</footer>
+
+<!-- MODAL: 匯入匯出 -->
+<div id="dataModal" class="modal opacity-0 pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
+    <div class="absolute inset-0 bg-black bg-opacity-50 backdrop-blur-sm" onclick="toggleModal('dataModal')"></div>
+    <div class="bg-white rounded-xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden relative z-10">
+        <div class="bg-slate-50 px-6 py-4 border-b flex justify-between items-center">
+            <h3 class="font-bold text-slate-800"><i class="fas fa-file-export text-indigo-500 mr-2"></i>進階備份</h3>
+            <button onclick="toggleModal('dataModal')" class="text-slate-400 hover:text-slate-600"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="p-6 space-y-4">
+            <p class="text-xs text-slate-500 mb-2">可將設定匯出為檔案，以便在不同裝置間轉移。</p>
+            <div class="grid grid-cols-2 gap-3">
+                <button onclick="exportData()" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold py-3 rounded-lg border border-indigo-200 transition flex flex-col items-center justify-center gap-1">
+                    <i class="fas fa-download text-lg"></i> <span class="text-xs">匯出檔案</span>
+                </button>
+                <div class="relative h-full">
+                    <input type="file" id="importFile" accept=".json" class="hidden" onchange="importData(this)">
+                    <button onclick="document.getElementById('importFile').click()" class="w-full h-full bg-slate-50 hover:bg-slate-100 text-slate-700 font-bold py-3 rounded-lg border border-slate-200 transition flex flex-col items-center justify-center gap-1">
+                        <i class="fas fa-upload text-lg"></i> <span class="text-xs">匯入檔案</span>
+                    </button>
+                </div>
+            </div>
+            <button onclick="clearData()" class="w-full text-red-400 hover:text-red-600 text-xs py-2 mt-2 underline">清除所有紀錄</button>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: 詳細說明與教學 -->
+<div id="helpModal" class="modal opacity-0 pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
+    <div class="absolute inset-0 bg-black bg-opacity-50 backdrop-blur-sm" onclick="toggleModal('helpModal')"></div>
+    <div class="bg-white rounded-xl shadow-2xl w-full max-w-2xl mx-4 p-0 relative z-10 max-h-[85vh] flex flex-col">
+        
+        <!-- Header -->
+        <div class="p-5 border-b border-slate-100 flex justify-between items-center">
+            <h3 class="text-lg font-bold text-slate-800"><i class="fas fa-info-circle text-indigo-500 mr-2"></i>功能說明與教學</h3>
+            <button onclick="toggleModal('helpModal')" class="text-slate-400 hover:text-slate-600"><i class="fas fa-times text-xl"></i></button>
+        </div>
+
+        <!-- Content -->
+        <div class="p-6 overflow-y-auto custom-scrollbar">
+            <div class="space-y-6">
+                
+                <!-- 作者介紹 -->
+                <div class="bg-indigo-600 text-white p-4 rounded-lg shadow-lg flex items-center justify-between">
+                    <div>
+                        <h4 class="font-bold text-sm mb-1"><i class="fas fa-user-edit"></i> 關於作者 WUCJ</h4>
+                        <p class="text-xs opacity-90">分享投資理財、生活觀點與實用工具。</p>
+                    </div>
+                    <!-- [更新] 作者按鈕連結 -->
+                    <a href="https://vocus.cc/salon/WUCJ" target="_blank" class="bg-white text-indigo-600 text-xs px-3 py-2 rounded font-bold hover:bg-indigo-50 transition">
+                        前往沙龍
+                    </a>
+                </div>
+
+                <!-- 資料存取功能詳解 -->
+                <div class="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                    <div class="bg-slate-50 px-4 py-2 border-b border-slate-200 font-bold text-slate-700 text-sm">
+                        💾 資料存取功能詳解
+                    </div>
+                    <div class="p-4 space-y-4 text-sm">
+                        
+                        <!-- 1. 儲存 -->
+                        <div class="flex gap-3">
+                            <div class="mt-1"><span class="bg-slate-800 text-white px-2 py-1 rounded text-xs font-bold"><i class="fas fa-save"></i> 儲存</span></div>
+                            <div>
+                                <p class="font-bold text-slate-700">鎖定目前真實庫存</p>
+                                <p class="text-slate-600 text-xs mt-1">
+                                    當您輸入完正確的「市值」與「借款」後，請點擊此按鈕。<br>
+                                    系統會將數據記憶在<strong>此瀏覽器</strong>中，下次打開網頁會自動載入。
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- 2. 還原 -->
+                        <div class="flex gap-3">
+                            <div class="mt-1"><span class="bg-slate-100 text-slate-600 border border-slate-300 px-2 py-1 rounded text-xs font-bold"><i class="fas fa-undo"></i> 還原</span></div>
+                            <div>
+                                <p class="font-bold text-slate-700">一鍵回到現實</p>
+                                <p class="text-slate-600 text-xs mt-1">
+                                    當您使用滑桿模擬「崩盤 30%」或「手動修改數字試算」後，數據會變動。<br>
+                                    點擊此按鈕可<strong>放棄剛才的試算</strong>，瞬間恢復到上次按「儲存」時的狀態。
+                                </p>
+                            </div>
+                        </div>
+
+                        <!-- 3. 備份 -->
+                        <div class="flex gap-3">
+                            <div class="mt-1"><span class="text-slate-400 text-xs font-bold border border-slate-200 px-2 py-1 rounded"><i class="fas fa-file-export"></i> 備份</span></div>
+                            <div>
+                                <p class="font-bold text-slate-700">換手機 / 防遺失專用</p>
+                                <p class="text-slate-600 text-xs mt-1">
+                                    上述的「儲存」若清除瀏覽器快取就會消失。<br>
+                                    使用「備份」可下載一個檔案 (JSON)。換新手機時，使用「匯入」即可將資料帶過去。
+                                </p>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- 手機捷徑教學 -->
+                <div class="bg-slate-50 p-4 rounded-lg border border-slate-100">
+                    <h4 class="font-bold text-slate-800 mb-2 text-sm"><i class="fas fa-mobile-alt"></i> 加入手機主畫面 (建立捷徑)</h4>
+                    <ul class="text-sm list-disc list-inside text-slate-600">
+                        <li><strong>iOS (Safari):</strong> 分享按鈕 <i class="fas fa-share-square"></i> > 加入主畫面</li>
+                        <li><strong>Android (Chrome):</strong> 選單 <i class="fas fa-ellipsis-v"></i> > 加到主畫面</li>
+                    </ul>
+                    <p class="text-xs text-slate-500 mt-2">設定後可像 App 一樣全螢幕操作，方便隨時試算。</p>
+                </div>
+                
+                <!-- 警示 -->
+                <div class="bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded-r text-sm">
+                    <h4 class="font-bold text-yellow-800 mb-1">⚠️ 警示</h4>
+                    <p class="text-yellow-700">建議以 <strong>135%</strong> 為警戒線，保留各券商計算誤差。</p>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Footer -->
+        <div class="p-4 border-t border-slate-100 bg-slate-50 rounded-b-xl text-center">
+            <button onclick="toggleModal('helpModal')" class="bg-slate-800 text-white px-6 py-2 rounded-lg font-bold text-sm hover:bg-slate-700 transition">我瞭解了</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const fmt = (n) => n.toLocaleString('en-US', { maximumFractionDigits: 0 });
+
+    window.onload = function() {
+        quickLoad();
+    };
+
+    function toggleModal(modalID) {
+        const modal = document.getElementById(modalID);
+        const body = document.body;
+        if (modal.classList.contains('opacity-0')) {
+            modal.classList.remove('opacity-0', 'pointer-events-none');
+            body.classList.add('modal-active');
+        } else {
+            modal.classList.add('opacity-0', 'pointer-events-none');
+            body.classList.remove('modal-active');
+        }
+    }
+
+    function calculate() {
+        const isDiv = document.getElementById('dividendToggle').checked;
+        const divBox = document.getElementById('dividendInputBox');
+        if(isDiv) {
+            divBox.classList.remove('h-0', 'opacity-50'); divBox.classList.add('h-16', 'opacity-100');
+        } else {
+            divBox.classList.remove('h-16', 'opacity-100'); divBox.classList.add('h-0', 'opacity-50');
+        }
+        checkUnsaved();
+        updateSim();
+    }
+
+    function setSim(val) {
+        document.getElementById('simRange').value = val;
+        updateSim();
+    }
+
+    function updateSim() {
+        const rawAsset = parseFloat(document.getElementById('inputAsset').value) || 0;
+        const loan = parseFloat(document.getElementById('inputLoan').value) || 0;
+        const isDiv = document.getElementById('dividendToggle').checked;
+        const divAmount = isDiv ? (parseFloat(document.getElementById('inputDividend').value) || 0) : 0;
+        
+        const simPercent = parseInt(document.getElementById('simRange').value);
+        document.getElementById('simPercentText').innerText = (simPercent > 0 ? "+" : "") + simPercent + "%";
+        
+        const simText = document.getElementById('simPercentText');
+        if(simPercent < 0) simText.className = "text-xl font-bold text-red-300";
+        else if(simPercent > 0) simText.className = "text-xl font-bold text-emerald-300";
+        else simText.className = "text-xl font-bold text-white";
+
+        let simAsset = rawAsset * (1 + (simPercent / 100));
+        let finalAsset = Math.max(0, simAsset - divAmount);
+
+        document.getElementById('simAssetDisplay').innerText = "$ " + fmt(Math.floor(finalAsset));
+
+        let ratio = 0;
+        if (loan > 0) ratio = (finalAsset / loan) * 100;
+
+        document.getElementById('displayRatio').innerText = ratio.toFixed(2);
+        updateStatusStyles(ratio, loan);
+        updateBuffer(finalAsset, loan, ratio);
+        updateShortfall(finalAsset, loan);
+    }
+
+    function updateStatusStyles(ratio, loan) {
+        const card = document.getElementById('resultCard');
+        const badge = document.getElementById('statusBadge');
+        card.classList.remove('border-green-500', 'border-yellow-500', 'border-red-500', 'border-gray-300', 'bg-red-50', 'border-orange-500');
+        badge.className = "inline-flex items-center gap-2 mt-4 px-4 py-1.5 rounded-full text-sm font-bold transition-colors";
+
+        if (loan === 0) {
+            card.classList.add('border-gray-300');
+            badge.classList.add('bg-slate-100', 'text-slate-500');
+            badge.innerHTML = '<i class="fas fa-keyboard"></i> <span>等待輸入</span>';
+        } else if (ratio < 130) {
+            card.classList.add('border-red-500', 'bg-red-50');
+            badge.classList.add('bg-red-500', 'text-white');
+            badge.innerHTML = '<i class="fas fa-skull-crossbones"></i> <span>危險 (追繳/斷頭)</span>';
+        } else if (ratio < 135) {
+            card.classList.add('border-orange-500');
+            badge.classList.add('bg-orange-500', 'text-white');
+            badge.innerHTML = '<i class="fas fa-exclamation-circle"></i> <span>高風險 (接近追繳)</span>';
+        } else if (ratio < 166) {
+            card.classList.add('border-yellow-500');
+            badge.classList.add('bg-yellow-500', 'text-white');
+            badge.innerHTML = '<i class="fas fa-exclamation-triangle"></i> <span>警戒區</span>';
+        } else {
+            card.classList.add('border-green-500');
+            badge.classList.add('bg-green-100', 'text-green-700');
+            badge.innerHTML = '<i class="fas fa-shield-alt"></i> <span>安全</span>';
+        }
+    }
+
+    function updateBuffer(asset, loan, ratio) {
+        const triggerAsset = loan * 1.3;
+        document.getElementById('triggerPrice').innerText = "$ " + fmt(Math.ceil(triggerAsset));
+        let bufferVal = Math.max(0, asset - triggerAsset);
+        let bufferPct = (asset > 0) ? (bufferVal / asset) * 100 : 0;
+        
+        const bar = document.getElementById('bufferBar');
+        const pctText = document.getElementById('bufferPercent');
+        let visualWidth = Math.min(100, bufferPct * 3);
+        if (ratio < 130) visualWidth = 0;
+
+        bar.style.width = visualWidth + "%";
+        pctText.innerText = bufferPct.toFixed(2) + "%";
+        document.getElementById('bufferAmount').innerText = "$ " + fmt(Math.floor(bufferVal));
+
+        if(ratio < 130) {
+            bar.className = "bg-red-500 h-full rounded-full transition-all duration-700";
+            pctText.className = "text-lg font-bold text-red-600";
+        } else if (bufferPct < 5) {
+            bar.className = "bg-red-400 h-full rounded-full transition-all duration-700";
+            pctText.className = "text-lg font-bold text-red-500";
+        } else {
+            bar.className = "bg-green-500 h-full rounded-full transition-all duration-700";
+            pctText.className = "text-lg font-bold text-green-600";
+        }
+    }
+
+    function updateShortfall(asset, loan) {
+        const target = loan * 1.66;
+        const short = Math.max(0, target - asset);
+        const box = document.getElementById('shortfallBox');
+        document.getElementById('shortfallAmount').innerText = "$ " + fmt(Math.ceil(short));
+        if (short > 0) box.classList.remove('hidden'); else box.classList.add('hidden');
+    }
+
+    function quickSave() {
+        const data = {
+            asset: document.getElementById('inputAsset').value,
+            loan: document.getElementById('inputLoan').value,
+            isDiv: document.getElementById('dividendToggle').checked,
+            dividend: document.getElementById('inputDividend').value,
+            time: new Date().toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+        };
+        localStorage.setItem('stock_calc_v2', JSON.stringify(data));
+        showToast("設定已儲存");
+        document.getElementById('btnSave').classList.remove('btn-unsaved');
+        document.getElementById('btnSave').innerHTML = '<i class="fas fa-check"></i> 已存';
+        setTimeout(() => { document.getElementById('btnSave').innerHTML = '<i class="fas fa-save"></i> 儲存'; }, 2000);
+        document.getElementById('lastSavedTime').innerText = "最後儲存: " + data.time;
+    }
+
+    function quickLoad() {
+        const saved = localStorage.getItem('stock_calc_v2');
+        if (saved) {
+            try {
+                const data = JSON.parse(saved);
+                document.getElementById('inputAsset').value = data.asset || '';
+                document.getElementById('inputLoan').value = data.loan || '';
+                document.getElementById('dividendToggle').checked = data.isDiv || false;
+                document.getElementById('inputDividend').value = data.dividend || '';
+                if(data.time) document.getElementById('lastSavedTime').innerText = "最後儲存: " + data.time;
+                document.getElementById('simRange').value = 0;
+                showToast("已還原至上次存檔");
+            } catch (e) {}
+        }
+        calculate();
+        document.getElementById('btnSave').classList.remove('btn-unsaved');
+    }
+
+    function checkUnsaved() {
+        const savedRaw = localStorage.getItem('stock_calc_v2');
+        const btn = document.getElementById('btnSave');
+        if (!savedRaw) {
+            if(document.getElementById('inputAsset').value || document.getElementById('inputLoan').value) {
+                btn.classList.add('btn-unsaved');
+            }
+            return;
+        }
+        const saved = JSON.parse(savedRaw);
+        if (document.getElementById('inputAsset').value !== saved.asset || document.getElementById('inputLoan').value !== saved.loan) {
+            btn.classList.add('btn-unsaved');
+        } else {
+            btn.classList.remove('btn-unsaved');
+        }
+    }
+
+    function showToast(msg) {
+        const toast = document.getElementById("toast");
+        toast.innerText = msg;
+        toast.className = "show";
+        setTimeout(function(){ toast.className = toast.className.replace("show", ""); }, 3000);
+    }
+
+    function exportData() {
+        const dataStr = localStorage.getItem('stock_calc_v2');
+        if (!dataStr) { showToast("無存檔可匯出"); return; }
+        const blob = new Blob([dataStr], {type: "application/json"});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `stock_backup_${new Date().toISOString().slice(0,10)}.json`;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    }
+
+    function importData(input) {
+        const file = input.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                localStorage.setItem('stock_calc_v2', e.target.result);
+                quickLoad();
+                toggleModal('dataModal');
+                showToast("匯入成功");
+            } catch (err) { alert("讀取失敗"); }
+        };
+        reader.readAsText(file);
+        input.value = '';
+    }
+
+    function clearData() {
+        if(confirm("確定清除紀錄？")) {
+            localStorage.removeItem('stock_calc_v2');
+            quickLoad();
+            toggleModal('dataModal');
+            showToast("紀錄已清除");
+            document.getElementById('lastSavedTime').innerText = "尚未存檔";
+        }
+    }
+</script>
+
+</body>
+</html>
